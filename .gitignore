@@ -1,0 +1,15 @@
+# Build output
+/build
+/app/build
+.gradle
+local.properties
+
+# Offline-build scratch + built artifact (shipped via GitHub Releases)
+/out
+/SlotSwitch.apk
+
+# IDE
+.idea
+*.iml
+.DS_Store
+/SlotSwitch.apk.idsig

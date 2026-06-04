@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Slot Switch</string>
+    <string name="tagline">Switch A/B boot slots live — no recovery, no PC.</string>
+
+    <string name="reading_slots">Reading boot slots…</string>
+    <string name="status_line">Running on %1$s · next boot %2$s\nboot_control backend: %3$s</string>
+
+    <string name="switch_to">Switch to %1$s</string>
+    <string name="do_switch">Switch</string>
+    <string name="switch_and_reboot">Switch &amp; reboot</string>
+    <string name="reboot_after_switch">Reboot immediately after switching</string>
+
+    <string name="switching">Setting active slot…</string>
+    <string name="rebooting">Switched — rebooting…</string>
+    <string name="switched_ok">Done. %1$s will boot next time.</string>
+    <string name="switch_failed">Couldn\'t switch slot</string>
+
+    <string name="confirm_msg">Set the next boot to %1$s (%2$s)?\n\nThe slot you\'re running on now is unaffected until you reboot.</string>
+    <string name="confirm_msg_reboot">Set the next boot to %1$s (%2$s) and reboot right now?\n\nMake sure that slot is populated, or the device will fall back to the bootloader.</string>
+
+    <string name="footer_takes_effect">A switch only takes effect on the next reboot. Setting the active slot clears its \"successful\" flag and arms the bootloader retry counter — Android re-marks it after one good boot. This is normal.</string>
+    <string name="footer_target_unbootable">⚠ %1$s isn\'t marked bootable. Switching to it may drop you into the bootloader. Only proceed if you know that slot is populated.</string>
+
+    <string name="chip_running">running</string>
+    <string name="chip_next_boot">next boot</string>
+    <string name="chip_bootable">bootable</string>
+    <string name="chip_unbootable">not bootable</string>
+    <string name="chip_successful">successful</string>
+    <string name="chip_not_successful">not yet successful</string>
+
+    <string name="err_no_root">Root is required. Slot Switch needs su (KernelSU / Magisk / APatch) to talk to the boot_control HAL.</string>
+    <string name="err_not_ab">No A/B boot_control HAL found. This looks like a non-A/B (single-slot) device, so there are no slots to switch.</string>
+    <string name="err_generic">Couldn\'t read slot state: %1$s</string>
+</resources>

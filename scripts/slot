@@ -1,0 +1,131 @@
+#!/data/data/com.termux/files/usr/bin/bash
+#
+# slot — switch Android A/B boot slots at runtime. No recovery, no PC, no fastboot.
+#
+# Talks straight to the AIDL boot_control HAL (android.hardware.boot.IBootControl)
+# through `service call`, as root. This is the same binder interface a custom
+# recovery or `bootctl` would drive — we just call it live from a running system.
+#
+#   slot                 show status (current/next-boot slot + flags)
+#   slot a | slot 0      set next boot to _a
+#   slot b | slot 1      set next boot to _b
+#   slot toggle          set next boot to the OTHER slot
+#   slot reboot          toggle to the other slot AND reboot now
+#   slot -f <target>     skip the "is it bootable?" guard (use with care)
+#
+# A switch only takes effect on the next reboot.
+#
+# Requires: root (su). Works from Termux or any shell with su in PATH.
+
+set -u
+
+HAL="android.hardware.boot.IBootControl/default"
+
+# Verified AIDL IBootControl transaction codes (FIRST_CALL_TRANSACTION = 1,
+# numbered in .aidl declaration order). Confirmed empirically on SD8-Elite /
+# Android 13+ — note getSuffix is 5, not isSlotBootable, which trips people up.
+TX_GET_ACTIVE=1     # getActiveBootSlot()
+TX_GET_CURRENT=2    # getCurrentSlot()
+TX_GET_NSLOTS=3     # getNumberSlots()
+TX_IS_BOOTABLE=6    # isSlotBootable(int)
+TX_IS_SUCCESS=7     # isSlotMarkedSuccessful(int)
+TX_MARK_SUCCESS=8   # markBootSuccessful()
+TX_SET_ACTIVE=9     # setActiveBootSlot(int)
+
+c_red=$'\033[31m'; c_grn=$'\033[32m'; c_ylw=$'\033[33m'; c_dim=$'\033[2m'; c_bld=$'\033[1m'; c_rst=$'\033[0m'
+
+die() { printf '%sslot: %s%s\n' "$c_red" "$*" "$c_rst" >&2; exit 1; }
+
+have_root() { [ "$(su -c 'id -u' 2>/dev/null)" = "0" ]; }
+
+# Run a boot_control transaction as root, echo the raw `service call` output.
+call() { su -c "service call $HAL $*" 2>/dev/null; }
+
+# Pull the Nth 32-bit hex word out of a `service call` Parcel(...) dump.
+# A returning method replies as [int32 exception][int32 value]; word 1 is the
+# exception (0 == ok), word 2 is the value. A void method replies with word 1 only.
+word() { # word <n> <service-call-output>
+  printf '%s' "$2" | grep -oE '[0-9a-f]{8}' | sed -n "${1}p"
+}
+hex2dec() { [ -n "$1" ] && printf '%d' "$((16#$1))" || printf '%d' -1; }
+
+ret_int()  { hex2dec "$(word 2 "$1")"; }   # value of an int/bool-returning call
+ret_ok()   { [ "$(hex2dec "$(word 1 "$1")")" = "0" ]; }   # void call succeeded
+
+suffix() { printf '_%s' "$(printf "\\$(printf '%03o' $((97 + $1)))")"; }  # 0->_a 1->_b
+
+slot_label() { printf '%s (%s)' "$1" "$(suffix "$1")"; }
+
+show_status() {
+  local cur act n i bootable success tags
+  cur=$(ret_int "$(call $TX_GET_CURRENT)")
+  act=$(ret_int "$(call $TX_GET_ACTIVE)")
+  n=$(ret_int "$(call $TX_GET_NSLOTS)")
+  [ "$n" -ge 1 ] 2>/dev/null || die "boot_control HAL did not answer — is this an A/B device with root?"
+
+  printf '%sboot slots%s   running: %s%s%s   next boot: %s%s%s\n' \
+    "$c_bld" "$c_rst" "$c_grn" "$(slot_label "$cur")" "$c_rst" "$c_ylw" "$(slot_label "$act")" "$c_rst"
+  for ((i=0; i<n; i++)); do
+    bootable=$(ret_int "$(call $TX_IS_BOOTABLE i32 $i)")
+    success=$(ret_int "$(call $TX_IS_SUCCESS i32 $i)")
+    tags=""
+    [ "$i" = "$cur" ] && tags+=" ${c_grn}[running]${c_rst}"
+    [ "$i" = "$act" ] && tags+=" ${c_ylw}[next boot]${c_rst}"
+    printf '  slot %s   bootable=%s  successful=%s%s\n' \
+      "$(suffix "$i")" \
+      "$([ "$bootable" = 1 ] && echo "${c_grn}yes${c_rst}" || echo "${c_red}no${c_rst}")" \
+      "$([ "$success" = 1 ] && echo "${c_grn}yes${c_rst}" || echo "${c_dim}no${c_rst}")" \
+      "$tags"
+  done
+}
+
+set_slot() { # set_slot <target> <force>
+  local target=$1 force=$2 cur act bootable
+  cur=$(ret_int "$(call $TX_GET_CURRENT)")
+  act=$(ret_int "$(call $TX_GET_ACTIVE)")
+
+  if [ "$force" != "1" ]; then
+    bootable=$(ret_int "$(call $TX_IS_BOOTABLE i32 $target)")
+    [ "$bootable" = "1" ] || die "slot $(suffix "$target") is not bootable. Re-run with '-f' to force, but it may not boot."
+  fi
+
+  if [ "$act" = "$target" ]; then
+    printf '%salready set to boot %s%s\n' "$c_dim" "$(slot_label "$target")" "$c_rst"
+    return 0
+  fi
+
+  ret_ok "$(call $TX_SET_ACTIVE i32 $target)" || die "setActiveBootSlot failed (HAL returned an exception)."
+
+  # Verify the switch actually stuck.
+  act=$(ret_int "$(call $TX_GET_ACTIVE)")
+  [ "$act" = "$target" ] || die "switch did not take — HAL still reports next boot = $(slot_label "$act")."
+  printf '%s✓ next boot set to %s%s  %s(running slot is still %s until you reboot)%s\n' \
+    "$c_grn" "$(slot_label "$target")" "$c_rst" "$c_dim" "$(suffix "$cur")" "$c_rst"
+}
+
+other_slot() { local cur; cur=$(ret_int "$(call $TX_GET_CURRENT)"); echo $((cur == 0 ? 1 : 0)); }
+
+main() {
+  have_root || die "no root — this needs su (KernelSU / Magisk / etc.)."
+
+  local force=0
+  if [ "${1:-}" = "-f" ]; then force=1; shift; fi
+
+  case "${1:-status}" in
+    ""|status)      show_status ;;
+    a|A|0)          set_slot 0 "$force" ;;
+    b|B|1)          set_slot 1 "$force" ;;
+    toggle|switch)  set_slot "$(other_slot)" "$force" ;;
+    reboot)
+      set_slot "$(other_slot)" "$force"
+      printf '%srebooting…%s\n' "$c_ylw" "$c_rst"
+      su -c 'svc power reboot || reboot'
+      ;;
+    -h|--help|help)
+      sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'
+      ;;
+    *) die "unknown command '${1}'. Try: slot, slot a, slot b, slot toggle, slot reboot, slot -h" ;;
+  esac
+}
+
+main "$@"
